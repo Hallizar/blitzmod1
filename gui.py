@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+import struct
 import traceback
 from pathlib import Path
 
@@ -381,7 +382,7 @@ class BlitzModWindow(QMainWindow):
             self._show_archive(archive)
             self.props.selectRow(row)
             self.statusBar().showMessage(f"Изменено свойство: {key}")
-        except (ValueError, OverflowError, TypeError) as exc:
+        except (ValueError, OverflowError, TypeError, struct.error) as exc:
             QMessageBox.warning(self, "Некорректное значение", str(exc))
 
     def import_glb(self):
@@ -457,10 +458,36 @@ class BlitzModWindow(QMainWindow):
                     if len(raw) != count * stride:
                         errors.append(f"PolygonGroup #{nid}: vertices {len(raw)} != {count}*{stride}")
                     index_format = int(arc.get("indexFormat", 0))
+                    if index_format not in (0, 1):
+                        errors.append(
+                            f"PolygonGroup #{nid}: неизвестный indexFormat={index_format}"
+                        )
+                        continue
                     unit = 2 if index_format == 0 else 4
                     indices = arc.get("indices", b"")
+                    index_count = int(arc.get("indexCount", 0))
                     if len(indices) % unit:
                         errors.append(f"PolygonGroup #{nid}: неверный размер indices")
+                        continue
+                    actual_index_count = len(indices) // unit
+                    if actual_index_count != index_count:
+                        errors.append(
+                            f"PolygonGroup #{nid}: indexCount={index_count}, "
+                            f"в буфере {actual_index_count}"
+                        )
+                    if int(arc.get("primitiveType", 1)) == 1 and actual_index_count % 3:
+                        errors.append(
+                            f"PolygonGroup #{nid}: TriangleList содержит "
+                            f"{actual_index_count} индексов (не кратно 3)"
+                        )
+                    if fmt & VertexFormat.VERTEX and count > 0 and len(raw) == count * stride:
+                        dtype = "<u2" if index_format == 0 else "<u4"
+                        values = np.frombuffer(indices, dtype=dtype)
+                        if values.size and int(values.max()) >= count:
+                            errors.append(
+                                f"PolygonGroup #{nid}: индекс {int(values.max())} "
+                                f"выходит за vertexCount={count}"
+                            )
                 except Exception as exc:
                     errors.append(f"PolygonGroup #{nid}: {exc}")
         report = f"Проверка завершена.\nОшибок: {len(errors)}\nПредупреждений: {len(warnings)}"
