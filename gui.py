@@ -40,7 +40,7 @@ class Viewport(QWidget):
             self.view = gl.GLViewWidget()
             self.view.setBackgroundColor((28, 31, 38))
             self.view.opts["distance"] = 8
-            self.view.addItem(gl.G坐轴 if False else gl.GLAxisItem())
+            self.view.addItem(gl.GLAxisItem())
             grid = gl.GLGridItem()
             grid.setSize(10, 10)
             grid.setSpacing(1, 1)
