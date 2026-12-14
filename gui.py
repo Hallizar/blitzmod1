@@ -408,19 +408,30 @@ class BlitzModWindow(QMainWindow):
             from .gltf_io import load_glb
             from .addpart import add_part_clone
             meshes = load_glb(path)
-            if len(meshes) != 1:
-                QMessageBox.warning(
-                    self, "Несколько мешей",
-                    f"В GLB найдено {len(meshes)} примитивов. Текущий импорт добавляет только первый: {meshes[0].name}."
-                )
-            add_part_clone(self.scene, donor, parent, meshes[0], name.strip())
+            if not meshes:
+                raise ValueError("В GLB не найдено геометрических примитивов")
+
+            # Импортируем в копию: при ошибке исходная сцена останется нетронутой.
+            import copy
+            working_scene = copy.deepcopy(self.scene)
+            added_names = []
+            for index, mesh in enumerate(meshes, start=1):
+                part_name = name.strip() if len(meshes) == 1 else f"{name.strip()}_{index:02d}"
+                add_part_clone(working_scene, donor, parent, mesh, part_name)
+                added_names.append(part_name)
+
+            self.scene = working_scene
             self._populate_tree()
-            self.statusBar().showMessage(f"Добавлена деталь: {name}")
+            self.statusBar().showMessage(
+                f"Импортировано примитивов: {len(added_names)}"
+            )
             QMessageBox.information(
-                self, "Деталь добавлена",
-                "Геометрия добавлена в рабочую сцену.\n"
-                "Импорт GLB пока экспериментальный: трансформации узлов GLTF не применяются. "
-                "Проверьте координаты и материал перед экспортом."
+                self, "Импорт завершён",
+                f"Добавлено примитивов: {len(added_names)}\n"
+                + "\n".join(added_names[:12])
+                + ("\n…" if len(added_names) > 12 else "")
+                + "\n\nИмпорт пока не применяет матрицы трансформации узлов glTF. "
+                "Перед экспортом проверьте расположение, масштаб и материалы."
             )
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка импорта", str(exc))
