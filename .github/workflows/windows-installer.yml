@@ -1,0 +1,59 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout as importable blitzmod package
+        uses: actions/checkout@v4
+        with:
+          path: blitzmod
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install application and build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r blitzmod/requirements-gui.txt
+          python -m pip install pyinstaller
+
+      - name: Build standalone application
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name BlitzModStudio --paths "$env:GITHUB_WORKSPACE" --collect-all PySide6 --collect-all pyqtgraph --collect-all OpenGL --collect-all numpy --collect-all lz4 --collect-all pygltflib blitzmod/launcher_gui.py
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          $iscc = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc /Qp blitzmod/installer/BlitzModStudio.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+
+      - name: Upload portable build and installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlitzModStudio-Windows-x64
+          path: |
+            dist/BlitzModStudio/
+            release/BlitzModStudio-Setup-*-Windows-x64.exe
+          if-no-files-found: error
+          retention-days: 30
