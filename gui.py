@@ -23,7 +23,14 @@ from PySide6.QtWidgets import (
 from . import dvpl
 from .sc2 import read_scene, write_scene
 from .sc2.model import VertexFormat, vertex_stride, describe_vertex_format
-from .sc2.keyedarchive import TYPE_BYTE_ARRAY, TYPE_KEYED_ARCHIVE, TYPE_NAMES
+from .sc2.keyedarchive import (
+    TYPE_BYTE_ARRAY, TYPE_KEYED_ARCHIVE, TYPE_NAMES, Variant,
+    TYPE_BOOLEAN, TYPE_INT32, TYPE_UINT32, TYPE_FLOAT, TYPE_STRING,
+    TYPE_WIDE_STRING, TYPE_INT64, TYPE_UINT64, TYPE_FLOAT64,
+    TYPE_INT8, TYPE_UINT8, TYPE_INT16, TYPE_UINT16,
+    TYPE_FASTNAME, TYPE_FILEPATH, TYPE_VECTOR2, TYPE_VECTOR3,
+    TYPE_VECTOR4, TYPE_COLOR, TYPE_AABBOX3,
+)
 
 
 class Viewport(QWidget):
@@ -140,8 +147,13 @@ class BlitzModWindow(QMainWindow):
         self.props.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.props.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.props.setAlternatingRowColors(True)
+        self.props.cellDoubleClicked.connect(self.edit_selected_property)
+        self.edit_property_button = QPushButton("Изменить выбранное свойство…")
+        self.edit_property_button.clicked.connect(self.edit_selected_property)
         right_layout.addWidget(self.info)
         right_layout.addWidget(self.props, 1)
+        right_layout.addWidget(self.edit_property_button)
+        self._selected_node = None
         splitter.addWidget(self.tree)
         splitter.addWidget(self.viewport)
         splitter.addWidget(right)
@@ -231,6 +243,7 @@ class BlitzModWindow(QMainWindow):
         if not payload:
             return
         kind, node = payload
+        self._selected_node = node
         self._show_archive(node.archive)
         if node.class_name == "PolygonGroup":
             self.viewport.show_polygon_group(node.archive)
@@ -260,6 +273,116 @@ class BlitzModWindow(QMainWindow):
         for row, values in enumerate(rows):
             for col, value in enumerate(values):
                 self.props.setItem(row, col, QTableWidgetItem(str(value)))
+
+    def edit_selected_property(self, row=None, column=None):
+        """Редактирует поддерживаемые скалярные и векторные Variant без смены типа."""
+        if self._selected_node is None:
+            return
+        if row is None:
+            row = self.props.currentRow()
+        if row < 0:
+            return
+        key_item = self.props.item(row, 0)
+        if key_item is None:
+            return
+        key = key_item.text()
+        archive = self._selected_node.archive
+        var = archive.get_variant(key)
+        if var is None:
+            return
+
+        scalar_ints = {
+            TYPE_INT8: (-128, 127), TYPE_UINT8: (0, 255),
+            TYPE_INT16: (-32768, 32767), TYPE_UINT16: (0, 65535),
+            TYPE_INT32: (-(2**31), 2**31 - 1),
+            TYPE_UINT32: (0, 2**32 - 1),
+            TYPE_INT64: (-(2**63), 2**63 - 1),
+            TYPE_UINT64: (0, 2**64 - 1),
+        }
+        string_types = (TYPE_STRING, TYPE_WIDE_STRING, TYPE_FASTNAME, TYPE_FILEPATH)
+        tuple_sizes = {
+            TYPE_VECTOR2: 2, TYPE_VECTOR3: 3, TYPE_VECTOR4: 4,
+            TYPE_COLOR: 4, TYPE_AABBOX3: 6,
+        }
+
+        try:
+            if var.type == TYPE_BOOLEAN:
+                choices = ["Да", "Нет"]
+                current = "Да" if var.value else "Нет"
+                value, ok = QInputDialog.getItem(
+                    self, "Изменение свойства", key, choices,
+                    choices.index(current), False
+                )
+                if not ok:
+                    return
+                updated = Variant(var.type, value == "Да")
+            elif var.type in string_types:
+                value, ok = QInputDialog.getText(
+                    self, "Изменение свойства", key, text=str(var.value)
+                )
+                if not ok:
+                    return
+                updated = Variant(var.type, value)
+            elif var.type in scalar_ints:
+                value, ok = QInputDialog.getText(
+                    self, "Изменение свойства", f"{key} — целое число",
+                    text=str(var.value)
+                )
+                if not ok:
+                    return
+                number = int(value.strip(), 0)
+                low, high = scalar_ints[var.type]
+                if not low <= number <= high:
+                    raise ValueError(f"Допустимый диапазон: {low}…{high}")
+                updated = Variant(var.type, number)
+            elif var.type in (TYPE_FLOAT, TYPE_FLOAT64):
+                value, ok = QInputDialog.getText(
+                    self, "Изменение свойства", f"{key} — число",
+                    text=str(var.value)
+                )
+                if not ok:
+                    return
+                number = float(value.strip().replace(",", "."))
+                if not np.isfinite(number):
+                    raise ValueError("Значение должно быть конечным числом")
+                updated = Variant(var.type, number)
+            elif var.type in tuple_sizes:
+                count = tuple_sizes[var.type]
+                current = ", ".join(str(x) for x in var.value)
+                value, ok = QInputDialog.getText(
+                    self, "Изменение свойства",
+                    f"{key} — введите {count} чисел через запятую",
+                    text=current
+                )
+                if not ok:
+                    return
+                parts = [x.strip() for x in value.replace(";", ",").split(",")]
+                if len(parts) != count:
+                    raise ValueError(f"Нужно ровно {count} чисел")
+                numbers = tuple(float(x) for x in parts)
+                if not all(np.isfinite(x) for x in numbers):
+                    raise ValueError("Все значения должны быть конечными числами")
+                updated = Variant(var.type, numbers)
+            else:
+                QMessageBox.information(
+                    self, "Свойство только для чтения",
+                    f"Редактирование типа «{TYPE_NAMES.get(var.type, var.type)}» "
+                    "пока не поддерживается. Бинарные буферы и вложенные архивы "
+                    "нельзя менять через обычное поле."
+                )
+                return
+
+            # Проверяем сериализуемость нового значения до изменения архива.
+            from .sc2.keyedarchive import write_variant
+            import io
+            probe = io.BytesIO()
+            write_variant(probe, updated)
+            archive.set(key, updated)
+            self._show_archive(archive)
+            self.props.selectRow(row)
+            self.statusBar().showMessage(f"Изменено свойство: {key}")
+        except (ValueError, OverflowError, TypeError) as exc:
+            QMessageBox.warning(self, "Некорректное значение", str(exc))
 
     def import_glb(self):
         if self.scene is None:
