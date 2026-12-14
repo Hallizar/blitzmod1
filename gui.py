@@ -208,6 +208,7 @@ class BlitzModWindow(QMainWindow):
             QMessageBox.critical(self, "Ошибка открытия", str(exc))
 
     def _populate_tree(self):
+        self._selected_node = None
         self.tree.clear()
         data_root = QTreeWidgetItem(["DataNodes"])
         self.tree.addTopLevelItem(data_root)
@@ -331,7 +332,9 @@ class BlitzModWindow(QMainWindow):
                 )
                 if not ok:
                     return
-                number = int(value.strip(), 0)
+                cleaned = value.strip()
+                base = 0 if cleaned.lower().lstrip("+-").startswith("0x") else 10
+                number = int(cleaned, base)
                 low, high = scalar_ints[var.type]
                 if not low <= number <= high:
                     raise ValueError(f"Допустимый диапазон: {low}…{high}")
@@ -454,7 +457,11 @@ class BlitzModWindow(QMainWindow):
                 fmt = int(arc.get("vertexFormat", 0))
                 raw = arc.get("vertices", b"")
                 try:
+                    if not (fmt & VertexFormat.VERTEX):
+                        errors.append(f"PolygonGroup #{nid}: отсутствует атрибут VERTEX")
                     stride = vertex_stride(fmt)
+                    if count < 0:
+                        errors.append(f"PolygonGroup #{nid}: отрицательный vertexCount={count}")
                     if len(raw) != count * stride:
                         errors.append(f"PolygonGroup #{nid}: vertices {len(raw)} != {count}*{stride}")
                     index_format = int(arc.get("indexFormat", 0))
@@ -490,12 +497,21 @@ class BlitzModWindow(QMainWindow):
                             )
                 except Exception as exc:
                     errors.append(f"PolygonGroup #{nid}: {exc}")
+        if self.scene.trailing:
+            warnings.append(f"После структуры SC2 осталось {len(self.scene.trailing)} байт")
+        if not self.scene.polygon_groups():
+            warnings.append("В DataNodes не найдено ни одного PolygonGroup")
         report = f"Проверка завершена.\nОшибок: {len(errors)}\nПредупреждений: {len(warnings)}"
+        details = errors[:30] + warnings[:20]
+        if details:
+            report += "\n\n" + "\n".join(details)
         if errors:
-            report += "\n\n" + "\n".join(errors[:30])
             QMessageBox.warning(self, "Проверка сцены", report)
         else:
-            QMessageBox.information(self, "Проверка сцены", report + "\n\nСтруктурные проверки пройдены.")
+            QMessageBox.information(
+                self, "Проверка сцены",
+                report + "\n\nОшибок структуры не найдено."
+            )
         self.statusBar().showMessage(report.replace("\n", " | "))
 
     def save_as(self):
