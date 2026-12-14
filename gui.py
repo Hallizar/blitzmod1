@@ -31,6 +31,7 @@ from .sc2.keyedarchive import (
     TYPE_INT8, TYPE_UINT8, TYPE_INT16, TYPE_UINT16,
     TYPE_FASTNAME, TYPE_FILEPATH, TYPE_VECTOR2, TYPE_VECTOR3,
     TYPE_VECTOR4, TYPE_COLOR, TYPE_AABBOX3,
+    TYPE_MATRIX2, TYPE_MATRIX3, TYPE_MATRIX4,
 )
 
 
@@ -289,6 +290,18 @@ class BlitzModWindow(QMainWindow):
             return
         key = key_item.text()
         archive = self._selected_node.archive
+        protected = {
+            "#id", "#childrenCount", "##name",
+            "vertexCount", "vertexFormat", "indexCount", "indexFormat",
+            "vertices", "indices", "primitiveType", "rhi_primitiveType", "packing",
+        }
+        if key in protected:
+            QMessageBox.information(
+                self, "Структурное свойство",
+                f"Поле «{key}» защищено от прямого редактирования, "
+                "чтобы не повредить ссылки и буферы геометрии."
+            )
+            return
         var = archive.get_variant(key)
         if var is None:
             return
@@ -305,6 +318,7 @@ class BlitzModWindow(QMainWindow):
         tuple_sizes = {
             TYPE_VECTOR2: 2, TYPE_VECTOR3: 3, TYPE_VECTOR4: 4,
             TYPE_COLOR: 4, TYPE_AABBOX3: 6,
+            TYPE_MATRIX2: 4, TYPE_MATRIX3: 9, TYPE_MATRIX4: 16,
         }
 
         try:
